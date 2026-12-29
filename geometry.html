@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Geometry Dash - HTML5 Edition</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+  body {
+    background: #0a0a12;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    color: #fff;
+    overflow: hidden;
+  }
+  canvas {
+    border: 3px solid #00f2fe;
+    box-shadow: 0 0 25px rgba(0, 242, 254, 0.35);
+    background: #101828;
+  }
+  .controls {
+    margin-top: 12px;
+    font-size: 14px;
+    color: #94a3b8;
+  }
+  span.key {
+    background: #1e293b;
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid #334155;
+    color: #38bdf8;
+    font-weight: bold;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="game" width="900" height="450"></canvas>
+<div class="controls">
+  Hold <span class="key">SPACE</span>, <span class="key">UP</span>, or <span class="key">CLICK</span> to Jump / Fly &nbsp;|&nbsp; <span class="key">R</span> to Restart
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const TILE = 40;
+const GROUND_Y = 380;
+const GRAVITY = 0.85;
+const JUMP_FORCE = -13.2;
+const SHIP_THRUST = -0.75;
+const SPEED = 6.2;
+
+let holding = false;
+let canOrb = false;
+let attempts = 1;
+let state = "PLAY"; // PLAY, DEAD, WIN
+let cameraX = 0;
+
+// Level Grid (Each character is 1 tile = 40x40px)
+// '#' = Solid Block, '^' = Spike, 'v' = Ceiling Spike, 'P' = Yellow Pad, 'O' = Yellow Orb
+// 'S' = Ship Portal, 'C' = Cube Portal, 'W' = Finish Line
+const LEVEL_ROWS = [
+  "                                                                                                                                    ",
+  "                                                                                                                                    ",
+  "                                                                                               ####                   W             ",
+  "                                                                               ####            v  v                   W             ",
+  "                                                                 ####          v  v                                   W             ",
+  "                                                  O              v  v                          ####                   W             ",
+  "                                       ###                                          ####       #  #                   W             ",
+  "                         ###          #   #         ###                   S         #  #               ####     C     W             ",
+  "      ^      ^    P     #   #   ^ ^   #   #   ^     # #     ^ ^ ^         S   ####  #  #       ####    #  #     C     W             ",
+  "####################################################################################################################################"
+];
+
+let objects = [];
+let levelWidth = 0;
+
+function buildLevel() {
+  objects = [];
+  const startY = GROUND_Y - (LEVEL_ROWS.length - 1) * TILE;
+  levelWidth = LEVEL_ROWS[0].length * TILE;
+
+  for (let r = 0; r < LEVEL_ROWS.length; r++) {
+    for (let c = 0; c < LEVEL_ROWS[r].length; c++) {
+      const ch = LEVEL_ROWS[r][c];
+      const x = c * TILE;
+      const y = startY + r * TILE;
+      if (ch !== " ") {
+        objects.push({ type: ch, x, y, w: TILE, h: TILE, triggered: false });
+      }
+    }
+  }
+}
+
+const player = {
+  x: 120,
+  y: GROUND_Y - TILE,
+  w: TILE,
+  h: TILE,
+  dy: 0,
+  angle: 0,
+  grounded: false,
+  mode: "CUBE"
+};
+
+function resetGame(countAttempt = true) {
+  if (countAttempt) attempts++;
+  player.x = 120;
+  player.y = GROUND_Y - TILE;
+  player.dy = 0;
+  player.angle = 0;
+  player.grounded = true;
+  player.mode = "CUBE";
+  cameraX = 0;
+  state = "PLAY";
+  buildLevel();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
+    if (!holding) canOrb = true;
+    holding = true;
+    if (state !== "PLAY") resetGame(true);
+  }
+  if (e.code === "KeyR") resetGame(true);
+});
+
+window.addEventListener("keyup", (e) => {
+  if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
+    holding = false;
+    canOrb = false;
+  }
+});
+
+canvas.addEventListener("mousedown", () => {
+  if (!holding) canOrb = true;
+  holding = true;
+  if (state !== "PLAY") resetGame(true);
+});
+
+canvas.addEventListener("mouseup", () => {
+  holding = false;
+  canOrb = false;
+});
+
+function rectIntersect(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function update() {
+  if (state !== "PLAY") return;
+
+  player.x += SPEED;
+  cameraX = player.x - 160;
+
+  // Physics per mode
+  if (player.mode === "CUBE") {
+    if (holding && player.grounded) {
+      player.dy = JUMP_FORCE;
+      player.grounded = false;
+      canOrb = false;
+    }
+    player.dy += GRAVITY;
+    player.y += player.dy;
+
+    if (!player.grounded) {
+      player.angle += 0.14;
+    } else {
+      player.angle = Math.round(player.angle / (Math.PI / 2)) * (Math.PI / 2);
+    }
+  } else if (player.mode === "SHIP") {
+    if (holding) {
+      player.dy += SHIP_THRUST;
+    } else {
+      player.dy += GRAVITY * 0.55;
+    }
+    player.dy = Math.max(-8, Math.min(8, player.dy));
+    player.y += player.dy;
+    player.angle = player.dy * 0.06;
+  }
+
+  player.grounded = false;
+
+  // Ceiling limit
+  if (player.y < 0) {
+    player.y = 0;
+    player.dy = 0;
+  }
+
+  // Object collisions
+  for (let obj of objects) {
+    if (obj.x + obj.w < cameraX - 100 || obj.x > cameraX + canvas.width + 100) continue;
+
+    if (obj.type === "#") {
+      if (rectIntersect(player, obj)) {
+        const prevBottom = (player.y - player.dy) + player.h;
+        const prevTop = player.y - player.dy;
+
+        // Landing on top of block
+        if (prevBottom <= obj.y + 12 && player.dy >= 0) {
+          player.y = obj.y - player.h;
+          player.dy = 0;
+          player.grounded = true;
+        }
+        // Ship hitting ceiling of block
+        else if (player.mode === "SHIP" && prevTop >= obj.y + obj.h - 12 && player.dy < 0) {
+          player.y = obj.y + obj.h;
+          player.dy = 0;
+        }
+        // Crashing into the side of a block
+        else {
+          state = "DEAD";
+          return;
+        }
+      }
+    }
+
+    // Spikes (forgiving inner hitbox like real GD)
+    if (obj.type === "^" || obj.type === "v") {
+      const spikeHitbox = { x: obj.x + 12, y: obj.y + 12, w: obj.w - 24, h: obj.h - 16 };
+      if (rectIntersect(player, spikeHitbox)) {
+        state = "DEAD";
+        return;
+      }
+    }
+
+    // Yellow Jump Pad
+    if (obj.type === "P" && !obj.triggered) {
+      const padBox = { x: obj.x, y: obj.y + 26, w: obj.w, h: 14 };
+      if (rectIntersect(player, padBox)) {
+        player.dy = JUMP_FORCE * 1.32;
+        player.grounded = false;
+        obj.triggered = true;
+      }
+    }
+
+    // Yellow Jump Orb
+    if (obj.type === "O" && canOrb && !obj.triggered) {
+      const orbBox = { x: obj.x - 8, y: obj.y - 8, w: obj.w + 16, h: obj.h + 16 };
+      if (rectIntersect(player, orbBox)) {
+        player.dy = JUMP_FORCE * 1.05;
+        player.grounded = false;
+        obj.triggered = true;
+        canOrb = false;
+      }
+    }
+
+    // Portals
+    if (obj.type === "S" && rectIntersect(player, obj)) player.mode = "SHIP";
+    if (obj.type === "C" && rectIntersect(player, obj)) player.mode = "CUBE";
+
+    // Win Line
+    if (obj.type === "W" && rectIntersect(player, obj)) {
+      state = "WIN";
+    }
+  }
+}
+
+function draw() {
+  // Background Gradient
+  const bg = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  bg.addColorStop(0, player.mode === "SHIP" ? "#2e1065" : "#0f172a");
+  bg.addColorStop(1, player.mode === "SHIP" ? "#4c1d95" : "#1e3a8a");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Subtle parallax background grid
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+  ctx.lineWidth = 1;
+  const gridOffset = -(cameraX * 0.3) % 80;
+  for (let x = gridOffset; x < canvas.width; x += 80) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.translate(-cameraX, 0);
+
+  // Draw Level Objects
+  for (let obj of objects) {
+    if (obj.x + obj.w < cameraX - 50 || obj.x > cameraX + canvas.width + 50) continue;
+
+    if (obj.type === "#") {
+      ctx.fillStyle = "#020617";
+      ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(obj.x + 1, obj.y + 1, obj.w - 2, obj.h - 2);
+    } else if (obj.type === "^") {
+      ctx.fillStyle = "#090d16";
+      ctx.strokeStyle = "#f43f5e";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(obj.x + 2, obj.y + obj.h);
+      ctx.lineTo(obj.x + obj.w / 2, obj.y + 4);
+      ctx.lineTo(obj.x + obj.w - 2, obj.y + obj.h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (obj.type === "v") {
+      ctx.fillStyle = "#090d16";
+      ctx.strokeStyle = "#f43f5e";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(obj.x + 2, obj.y);
+      ctx.lineTo(obj.x + obj.w / 2, obj.y + obj.h - 4);
+      ctx.lineTo(obj.x + obj.w - 2, obj.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (obj.type === "P") {
+      ctx.fillStyle = "#facc15";
+      ctx.beginPath();
+      ctx.arc(obj.x + obj.w / 2, obj.y + obj.h, 14, Math.PI, 0);
+      ctx.fill();
+    } else if (obj.type === "O") {
+      ctx.strokeStyle = "#fef08a";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(obj.x + obj.w / 2, obj.y + obj.h / 2, 15, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = "#eab308";
+      ctx.beginPath();
+      ctx.arc(obj.x + obj.w / 2, obj.y + obj.h / 2, 10, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (obj.type === "S" || obj.type === "C") {
